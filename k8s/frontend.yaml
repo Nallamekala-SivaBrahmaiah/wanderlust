@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wanderlust-frontend
+  namespace: wanderlust
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: wanderlust-frontend
+  template:
+    metadata:
+      labels:
+        app: wanderlust-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: ${ECR_REGISTRY}/wanderlust-frontend:${IMAGE_TAG}
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wanderlust-frontend
+  namespace: wanderlust
+spec:
+  type: LoadBalancer
+  selector:
+    app: wanderlust-frontend
+  ports:
+    - port: 80
+      targetPort: 80

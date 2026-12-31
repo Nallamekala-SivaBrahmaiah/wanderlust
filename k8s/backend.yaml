@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wanderlust-backend
+  namespace: wanderlust
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: wanderlust-backend
+  template:
+    metadata:
+      labels:
+        app: wanderlust-backend
+    spec:
+      containers:
+        - name: backend
+          image: ${ECR_REGISTRY}/wanderlust-backend:${IMAGE_TAG}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: MONGODB_URI
+              value: "mongodb://mongo:27017/wanderlust"
+            - name: REDIS_URL
+              value: "redis://redis:6379"
+            - name: FRONTEND_URL
+              value: "*"
+            - name: BACKEND_URL
+              value: "http://wanderlust-backend:8080"
+            - name: ACCESS_COOKIE_MAXAGE
+              value: "120000"
+            - name: ACCESS_TOKEN_EXPIRES_IN
+              value: "120s"
+            - name: REFRESH_COOKIE_MAXAGE
+              value: "120000"
+            - name: REFRESH_TOKEN_EXPIRES_IN
+              value: "120s"
+            - name: JWT_SECRET
+              value: "wanderlust-jwt-secret-change-in-production"
+            - name: NODE_ENV
+              value: "Production"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wanderlust-backend
+  namespace: wanderlust
+spec:
+  selector:
+    app: wanderlust-backend
+  ports:
+    - port: 8080
+      targetPort: 8080
