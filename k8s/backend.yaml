@@ -30,17 +30,17 @@ spec:
             - name: BACKEND_URL
               value: "http://wanderlust-backend:8080"
             - name: ACCESS_COOKIE_MAXAGE
-              value: "120000"
+              value: "86400000"
             - name: ACCESS_TOKEN_EXPIRES_IN
-              value: "120s"
+              value: "1d"
             - name: REFRESH_COOKIE_MAXAGE
-              value: "120000"
+              value: "604800000"
             - name: REFRESH_TOKEN_EXPIRES_IN
-              value: "120s"
+              value: "7d"
             - name: JWT_SECRET
               value: "wanderlust-jwt-secret-change-in-production"
             - name: NODE_ENV
-              value: "Production"
+              value: "Development"
           readinessProbe:
             httpGet:
               path: /
