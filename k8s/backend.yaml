@@ -21,8 +21,8 @@ spec:
           env:
             - name: PORT
               value: "8080"
-            - name: MONGODB_URI
-              value: "mongodb://mongo:27017/wanderlust"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@postgres:5432/wanderlust"
             - name: REDIS_URL
               value: "redis://redis:6379"
             - name: FRONTEND_URL

@@ -79,9 +79,9 @@ jobs:
           IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
         run: |
           kubectl apply -f k8s/namespace.yaml
-          kubectl apply -f k8s/mongo.yaml
+          kubectl apply -f k8s/postgres.yaml
           kubectl apply -f k8s/redis.yaml
-          kubectl rollout status deployment/mongo -n $K8S_NAMESPACE --timeout=180s
+          kubectl rollout status deployment/postgres -n $K8S_NAMESPACE --timeout=180s
           kubectl rollout status deployment/redis -n $K8S_NAMESPACE --timeout=180s
           envsubst < k8s/backend.yaml | kubectl apply -f -
           envsubst < k8s/frontend.yaml | kubectl apply -f -
