@@ -20,52 +20,43 @@ export const signUpWithEmail = asyncHandler(async (req: Request, res: Response) 
     });
   }
 
-  const existingUser = await User.findOne({
-    $or: [{ userName }, { email }],
-  });
-
-  if (existingUser) {
-    if (existingUser.userName === userName) {
-      throw new ApiError({
-        status: HTTP_STATUS.BAD_REQUEST,
-        message: RESPONSE_MESSAGES.USERS.USER_USERNAME_EXISTS,
-      });
-    }
-    if (existingUser.email === email) {
-      throw new ApiError({
-        status: HTTP_STATUS.BAD_REQUEST,
-        message: RESPONSE_MESSAGES.USERS.USER_EMAIL_EXISTS,
-      });
-    }
+  const normalizedUserName = userName.trim().toLowerCase();
+  const existingByUsername = await User.findByUsername(normalizedUserName);
+  if (existingByUsername) {
+    throw new ApiError({
+      status: HTTP_STATUS.BAD_REQUEST,
+      message: RESPONSE_MESSAGES.USERS.USER_USERNAME_EXISTS,
+    });
   }
 
-  const user = new User({
-    userName,
+  const existingByEmail = await User.findByEmail(email);
+  if (existingByEmail) {
+    throw new ApiError({
+      status: HTTP_STATUS.BAD_REQUEST,
+      message: RESPONSE_MESSAGES.USERS.USER_EMAIL_EXISTS,
+    });
+  }
+
+  const validationErrors = User.validateUserInput({ userName, fullName, email, password });
+  if (validationErrors.length > 0) {
+    throw new ApiError({
+      status: HTTP_STATUS.BAD_REQUEST,
+      errors: validationErrors,
+    });
+  }
+
+  const user = await User.create({
+    userName: normalizedUserName,
     fullName,
     email,
     password,
   });
 
-  try {
-    await user.validate();
-  } catch (error: any) {
-    const validationErrors: any = [];
-    for (const key in error.errors) {
-      validationErrors.push(error.errors[key].message as never);
-    }
-    throw new ApiError({
-      status: HTTP_STATUS.BAD_REQUEST,
-      errors: validationErrors.join(', '),
-    });
-  }
+  const accessToken = User.generateAccessToken(user);
+  const refreshToken = User.generateRefreshToken(user);
 
-  const accessToken = await user.generateAccessToken();
-  const refreshToken = await user.generateRefreshToken();
-
+  await User.updateRefreshToken(user._id, refreshToken);
   user.refreshToken = refreshToken;
-
-  await user.save();
-  user.password = undefined;
 
   res
     .status(HTTP_STATUS.OK)
@@ -94,9 +85,7 @@ export const signInWithEmailOrUsername = asyncHandler(async (req: Request, res: 
     });
   }
 
-  const user = await User.findOne({
-    $or: [{ email: userNameOrEmail }, { userName: userNameOrEmail }],
-  }).select('+password');
+  const user = await User.findByEmailOrUsername(userNameOrEmail, true);
 
   if (!user) {
     throw new ApiError({
@@ -105,7 +94,7 @@ export const signInWithEmailOrUsername = asyncHandler(async (req: Request, res: 
     });
   }
 
-  const isCorrectPassword = await user.isPasswordCorrect(password);
+  const isCorrectPassword = await User.isPasswordCorrect(password, user.password);
 
   if (!isCorrectPassword) {
     throw new ApiError({
@@ -113,11 +102,11 @@ export const signInWithEmailOrUsername = asyncHandler(async (req: Request, res: 
       message: RESPONSE_MESSAGES.USERS.INVALID_PASSWORD,
     });
   }
-  const accessToken = await user.generateAccessToken();
-  const refreshToken = await user.generateRefreshToken();
+  const accessToken = User.generateAccessToken(user);
+  const refreshToken = User.generateRefreshToken(user);
 
+  await User.updateRefreshToken(user._id, refreshToken);
   user.refreshToken = refreshToken;
-  await user.save();
   user.password = undefined;
 
   res
@@ -139,17 +128,9 @@ export const signInWithEmailOrUsername = asyncHandler(async (req: Request, res: 
 
 //Sign Out
 export const signOutUser = asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
-  await User.findByIdAndUpdate(
-    req.user?._id,
-    {
-      $set: {
-        refreshToken: '',
-      },
-    },
-    {
-      new: true,
-    }
-  );
+  if (req.user?._id) {
+    await User.updateRefreshToken(req.user._id, '');
+  }
 
   // Passport.js logout
   req.logout((err: any) => {
@@ -170,6 +151,7 @@ export const signOutUser = asyncHandler(async (req: Request, res: Response, next
       .json(new ApiResponse(HTTP_STATUS.OK, '', RESPONSE_MESSAGES.USERS.SIGNED_OUT));
   });
 });
+
 // check user
 export const isLoggedIn = asyncHandler(async (req: Request, res: Response) => {
   let access_token = req.cookies?.access_token;
@@ -184,7 +166,7 @@ export const isLoggedIn = asyncHandler(async (req: Request, res: Response) => {
   if (access_token) {
     try {
       if (JWT_SECRET) {
-        await jwt.verify(access_token, JWT_SECRET);
+        jwt.verify(access_token, JWT_SECRET);
       }
       return res
         .status(HTTP_STATUS.OK)
@@ -197,7 +179,7 @@ export const isLoggedIn = asyncHandler(async (req: Request, res: Response) => {
   if (refresh_token) {
     try {
       if (JWT_SECRET) {
-        await jwt.verify(refresh_token, JWT_SECRET);
+        jwt.verify(refresh_token, JWT_SECRET);
       }
       const user = await User.findById(_id);
       if (!user) {
@@ -207,7 +189,7 @@ export const isLoggedIn = asyncHandler(async (req: Request, res: Response) => {
             new ApiResponse(HTTP_STATUS.NOT_FOUND, '', RESPONSE_MESSAGES.USERS.USER_NOT_EXISTS)
           );
       }
-      access_token = await user.generateAccessToken();
+      access_token = User.generateAccessToken(user);
       return res
         .status(HTTP_STATUS.OK)
         .cookie('access_token', access_token, cookieOptions)
@@ -235,13 +217,12 @@ export const isLoggedIn = asyncHandler(async (req: Request, res: Response) => {
 
   try {
     if (JWT_SECRET) {
-      await jwt.verify(refreshToken, JWT_SECRET);
+      jwt.verify(refreshToken, JWT_SECRET);
     }
-    access_token = await user.generateAccessToken();
-    refresh_token = await user.generateRefreshToken();
+    access_token = User.generateAccessToken(user);
+    refresh_token = User.generateRefreshToken(user);
 
-    user.refreshToken = refresh_token;
-    await user.save();
+    await User.updateRefreshToken(user._id, refresh_token);
     return res
       .status(HTTP_STATUS.OK)
       .cookie('access_token', access_token, cookieOptions)

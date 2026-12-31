@@ -5,7 +5,7 @@ import { Request, Response } from 'express';
 
 export const getAllUserHandler = async (req: Request, res: Response) => {
   try {
-    const users = await User.find().select('_id fullName role email');
+    const users = await User.findAll();
     return res.status(HTTP_STATUS.OK).json({ users });
   } catch (error) {
     console.log(error);
@@ -20,13 +20,11 @@ export const changeUserRoleHandler = async (req: Request, res: Response) => {
     const userId = req.params.userId;
     const { role } = req.body;
     if (role === Role.User || role === Role.Admin) {
-      const user = await User.findById(userId);
+      const user = await User.updateRole(userId, role);
       if (!user)
         return res
           .status(HTTP_STATUS.NOT_FOUND)
           .json({ message: RESPONSE_MESSAGES.USERS.USER_NOT_EXISTS });
-      user.role = role;
-      user.save();
     } else {
       return res
         .status(HTTP_STATUS.BAD_REQUEST)
@@ -44,7 +42,7 @@ export const changeUserRoleHandler = async (req: Request, res: Response) => {
 export const deleteUserHandler = async (req: Request, res: Response) => {
   try {
     const userId = req.params.userId;
-    const user = await User.findByIdAndDelete(userId);
+    const user = await User.deleteById(userId);
     if (!user)
       return res
         .status(HTTP_STATUS.NOT_FOUND)

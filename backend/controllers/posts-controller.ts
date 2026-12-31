@@ -1,8 +1,8 @@
 import Post from '../models/post.js';
-import User from '../models/user.js';
 import { deleteDataFromCache, storeDataInCache } from '../utils/cache-posts.js';
 import { HTTP_STATUS, REDIS_KEYS, RESPONSE_MESSAGES, validCategories } from '../utils/constants.js';
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response } from 'express';
+
 export const createPostHandler = async (req: Request, res: Response) => {
   try {
     const {
@@ -37,35 +37,30 @@ export const createPostHandler = async (req: Request, res: Response) => {
         .json({ message: RESPONSE_MESSAGES.POSTS.MAX_CATEGORIES });
     }
 
-    const post = new Post({
-      title,
-      authorName,
-      imageLink,
-      description,
-      categories,
-      isFeaturedPost,
-      authorId: req.user._id,
-    });
-
     const [savedPost] = await Promise.all([
-      post.save(), // Save the post
-      deleteDataFromCache(REDIS_KEYS.ALL_POSTS), // Invalidate cache for all posts
-      deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS), // Invalidate cache for featured posts
-      deleteDataFromCache(REDIS_KEYS.LATEST_POSTS), // Invalidate cache for latest posts
+      Post.create({
+        title,
+        authorName,
+        imageLink,
+        description,
+        categories,
+        isFeaturedPost,
+        authorId: userId,
+      }),
+      deleteDataFromCache(REDIS_KEYS.ALL_POSTS),
+      deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS),
+      deleteDataFromCache(REDIS_KEYS.LATEST_POSTS),
     ]);
-
-    // updating user doc to include the ObjectId of the created post
-    await User.findByIdAndUpdate(userId, { $push: { posts: savedPost._id } });
 
     res.status(HTTP_STATUS.OK).json(savedPost);
   } catch (err: any) {
-    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err });
+    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message || err });
   }
 };
 
 export const getAllPostsHandler = async (req: Request, res: Response) => {
   try {
-    const posts = await Post.find();
+    const posts = await Post.findAll();
     await storeDataInCache(REDIS_KEYS.ALL_POSTS, posts);
     return res.status(HTTP_STATUS.OK).json(posts);
   } catch (err: any) {
@@ -75,7 +70,7 @@ export const getAllPostsHandler = async (req: Request, res: Response) => {
 
 export const getFeaturedPostsHandler = async (req: Request, res: Response) => {
   try {
-    const featuredPosts = await Post.find({ isFeaturedPost: true });
+    const featuredPosts = await Post.findFeatured();
     await storeDataInCache(REDIS_KEYS.FEATURED_POSTS, featuredPosts);
     res.status(HTTP_STATUS.OK).json(featuredPosts);
   } catch (err: any) {
@@ -93,7 +88,7 @@ export const getPostByCategoryHandler = async (req: Request, res: Response) => {
         .json({ message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY });
     }
 
-    const categoryPosts = await Post.find({ categories: category });
+    const categoryPosts = await Post.findByCategory(category);
     res.status(HTTP_STATUS.OK).json(categoryPosts);
   } catch (err: any) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
@@ -102,7 +97,7 @@ export const getPostByCategoryHandler = async (req: Request, res: Response) => {
 
 export const getLatestPostsHandler = async (req: Request, res: Response) => {
   try {
-    const latestPosts = await Post.find().sort({ timeOfPost: -1 });
+    const latestPosts = await Post.findLatest();
     await storeDataInCache(REDIS_KEYS.LATEST_POSTS, latestPosts);
     res.status(HTTP_STATUS.OK).json(latestPosts);
   } catch (err: any) {
@@ -127,19 +122,17 @@ export const getPostByIdHandler = async (req: Request, res: Response) => {
 
 export const updatePostHandler = async (req: Request, res: Response) => {
   try {
-    const updatedPost = await Post.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-    });
+    const updatedPost = await Post.updateById(req.params.id, req.body);
 
     // Validation - check if post exists
     if (!updatedPost) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
     }
     // invalidate the redis cache
-    await deleteDataFromCache(REDIS_KEYS.ALL_POSTS),
-      await deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS),
-      await deleteDataFromCache(REDIS_KEYS.LATEST_POSTS),
-      await res.status(HTTP_STATUS.OK).json(updatedPost);
+    await deleteDataFromCache(REDIS_KEYS.ALL_POSTS);
+    await deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS);
+    await deleteDataFromCache(REDIS_KEYS.LATEST_POSTS);
+    res.status(HTTP_STATUS.OK).json(updatedPost);
   } catch (err: any) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
   }
@@ -147,19 +140,18 @@ export const updatePostHandler = async (req: Request, res: Response) => {
 
 export const deletePostByIdHandler = async (req: Request, res: Response) => {
   try {
-    const post = await Post.findByIdAndDelete(req.params.id);
+    const post = await Post.deleteById(req.params.id);
 
     // Validation - check if post exists
     if (!post) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({ message: RESPONSE_MESSAGES.POSTS.NOT_FOUND });
     }
-    await User.findByIdAndUpdate(post.authorId, { $pull: { posts: req.params.id } });
 
     // invalidate the redis cache
-    await deleteDataFromCache(REDIS_KEYS.ALL_POSTS),
-      await deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS),
-      await deleteDataFromCache(REDIS_KEYS.LATEST_POSTS),
-      res.status(HTTP_STATUS.OK).json({ message: RESPONSE_MESSAGES.POSTS.DELETED });
+    await deleteDataFromCache(REDIS_KEYS.ALL_POSTS);
+    await deleteDataFromCache(REDIS_KEYS.FEATURED_POSTS);
+    await deleteDataFromCache(REDIS_KEYS.LATEST_POSTS);
+    res.status(HTTP_STATUS.OK).json({ message: RESPONSE_MESSAGES.POSTS.DELETED });
   } catch (err: any) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
   }
@@ -173,9 +165,10 @@ export const getRelatedPostsByCategories = async (req: Request, res: Response) =
       .json({ message: RESPONSE_MESSAGES.POSTS.INVALID_CATEGORY });
   }
   try {
-    const filteredCategoryPosts = await Post.find({
-      categories: { $in: categories },
-    });
+    const categoryArray = Array.isArray(categories)
+      ? categories.map(String)
+      : String(categories).split(',');
+    const filteredCategoryPosts = await Post.findRelatedByCategories(categoryArray);
     res.status(HTTP_STATUS.OK).json(filteredCategoryPosts);
   } catch (err: any) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ message: err.message });
