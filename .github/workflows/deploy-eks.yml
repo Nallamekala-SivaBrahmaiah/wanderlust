@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: wanderlust-eks-deploy
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ap-south-1
   EKS_CLUSTER_NAME: gisfy-eks-cluster
